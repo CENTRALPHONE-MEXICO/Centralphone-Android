@@ -184,6 +184,9 @@ jobs:
           retention-days: 7
   publicar:
     needs: [compilar, firmar]
+    outputs:
+      release_id: ${{ steps.release.outputs.release_id }}
+      previous_id: ${{ steps.release.outputs.previous_id }}
     if: needs.compilar.outputs.publicar == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -194,6 +197,7 @@ jobs:
           name: Centralphone
           path: dist
       - name: Publicar release verificada
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -220,5 +224,112 @@ jobs:
           assert latest['id']==published['id'], 'La release no es Latest'
           asset=next(a for a in latest['assets'] if a['name']==apk.name)
           assert asset['browser_download_url'].lower()==f'https://github.com/{repo}/releases/download/{tag}/Centralphone.apk'.lower(), 'URL incorrecta'
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              f.write(f"release_id={published['id']}\nprevious_id={meta['previous_id']}\n")
           print('Publicacion correcta:',tag)
+          PY
+
+  limpiar:
+    needs: publicar
+    if: ${{ needs.publicar.result == 'success' && github.repository == 'Centralphone-Mexico/Centralphone-Android' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Conservar version vigente y anterior
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ needs.publicar.outputs.release_id }}
+          PREVIOUS_ID: ${{ needs.publicar.outputs.previous_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess
+
+          def gh(*args):
+              return subprocess.check_output(['gh', *args], text=True)
+
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True).strip()
+
+          repo=os.environ['GH_REPO']
+          assert repo.lower()=='centralphone-mexico/centralphone-android', 'Repositorio fuera del alcance'
+          endpoint=f'repos/{repo}/releases'
+          new_id=int(os.environ['RELEASE_ID']); prev_id=int(os.environ['PREVIOUS_ID'])
+          assert new_id!=prev_id
+
+          def version(tag):
+              m=re.fullmatch(r'v([0-9]+(?:\.[0-9]+){3})',tag)
+              return tuple(map(int,m.group(1).split('.'))) if m else None
+
+          def official(r):
+              return (not r['draft'] and not r['prerelease'] and r.get('published_at')
+                      and version(r['tag_name']) is not None
+                      and any(a['name']=='Centralphone.apk' and a['state']=='uploaded' and a['size']>0 for a in r['assets']))
+
+          def get_release(rid):
+              return json.loads(gh('api',f'{endpoint}/{rid}'))
+
+          def confirm_latest():
+              current=json.loads(gh('api',endpoint+'/latest'))
+              assert current['id']==new_id and official(current), 'Latest cambio: limpieza detenida'
+              return current
+
+          latest=confirm_latest(); previous=get_release(prev_id)
+          assert official(previous), 'No se confirma la publicacion anterior: no borrar'
+          cutoff=version(previous['tag_name']); current_version=version(latest['tag_name'])
+          assert cutoff<current_version, 'Orden de versiones inesperado'
+          # API paginada: conservar publicaciones ajenas, borradores, prereleases y releases con otros archivos.
+          releases=[r for page in json.loads(gh('api','--paginate','--slurp',endpoint+'?per_page=100')) for r in page]
+          assert {new_id,prev_id}.issubset({r['id'] for r in releases}), 'Listado incompleto'
+          remove=[]
+          for r in releases:
+              if r['id'] in (new_id,prev_id) or not official(r): continue
+              if version(r['tag_name'])>=cutoff or r['published_at']>previous['published_at']: continue
+              if r.get('immutable') or [a['name'] for a in r['assets']]!=['Centralphone.apk']:
+                  print('Release protegida:',r['tag_name']); continue
+              remove.append(r)
+
+          # Solo archivos reconocidos, existentes al iniciar la compilacion y no modificados despues.
+          # Mantener ZIPs de ambas releases y cualquiera posterior al corte (incluye ZIPs nuevos pendientes).
+          pattern=re.compile(r'(pruebas|actualizaciones)/Centralphone_Cliente_([0-9]+(?:\.[0-9]+){3})(?:_[A-Za-z0-9_-]+)?\.zip')
+          tracked=git('ls-files','--','pruebas','actualizaciones').splitlines()
+          entries=[(p,m.group(1),tuple(map(int,m.group(2).split('.')))) for p in tracked if (m:=pattern.fullmatch(p))]
+          test_versions=[v for _,folder,v in entries if folder=='pruebas']
+          last_test=max(test_versions,default=None)
+          paths=[]
+          for path,folder,v in entries:
+              eligible=(folder=='actualizaciones' and v<cutoff) or (folder=='pruebas' and v<last_test and v<=current_version)
+              if not eligible: continue
+              old=subprocess.run(['git','rev-parse','--verify',os.environ['GITHUB_SHA']+':'+path],text=True,capture_output=True)
+              if old.returncode!=0 or old.stdout.strip()!=git('rev-parse','HEAD:'+path):
+                  print('ZIP nuevo o modificado, protegido:',path); continue
+              paths.append(path)
+
+          confirm_latest()
+          if paths:
+              subprocess.check_call(['git','rm','--',*paths])
+              subprocess.check_call(['git','-c','user.name=github-actions[bot]','-c','user.email=41898282+github-actions[bot]@users.noreply.github.com','commit','-m','Centralphone: limpieza de ZIP antiguos [skip ci]'])
+              # Nunca forzar push ni reescribir historia. Si main cambio, detener sin borrar releases.
+              subprocess.check_call(['git','push','origin','HEAD:refs/heads/main'])
+          else:
+              print('No hay ZIP antiguos que retirar')
+          for r in remove:
+              confirm_latest()
+              check=get_release(r['id'])
+              if (not official(check) or check['tag_name']!=r['tag_name'] or check.get('immutable')
+                  or [a['name'] for a in check['assets']]!=['Centralphone.apk']
+                  or version(check['tag_name'])>=cutoff or check['published_at']>previous['published_at']):
+                  print('Release cambio o protegida:',r['tag_name']); continue
+              gh('api','--method','DELETE',f"{endpoint}/{r['id']}")
+              print('Release antigua eliminada (tag conservado):',r['tag_name'])
+          confirm_latest()
+          assert official(get_release(prev_id)), 'No se confirma respaldo anterior'
+          print('Conservadas:',latest['tag_name'],previous['tag_name'])
           PY
