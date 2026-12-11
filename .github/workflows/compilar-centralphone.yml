@@ -1,10 +1,16 @@
 name: Centralphone - Compilar y publicar
-on:
+"on":
   push:
     branches: [main]
     paths:
       - 'pruebas/Centralphone_Cliente_*.zip'
       - 'actualizaciones/Centralphone_Cliente_*.zip'
+  workflow_dispatch:
+    inputs:
+      archivo:
+        description: 'Ruta del ZIP ya subido al repositorio'
+        required: true
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -12,6 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   compilar:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
@@ -25,16 +32,21 @@ jobs:
         id: zip
         env:
           BEFORE: ${{ github.event.before }}
+          ARCHIVO_MANUAL: ${{ inputs.archivo }}
         run: |
           python3 - <<'PY'
           import os, pathlib, re, shutil, stat, subprocess, zipfile, json
           root=pathlib.Path.cwd()
-          changed=subprocess.check_output(['git','diff','--name-only','--diff-filter=A',os.environ['BEFORE'],os.environ['GITHUB_SHA']],text=True).splitlines()
+          if os.environ['GITHUB_EVENT_NAME']=='workflow_dispatch':
+              changed=[os.environ['ARCHIVO_MANUAL']]
+          else:
+              changed=subprocess.check_output(['git','diff','--name-only','--diff-filter=A',os.environ['BEFORE'],os.environ['GITHUB_SHA']],text=True).splitlines()
           pattern=r'(pruebas|actualizaciones)/Centralphone_Cliente_([0-9]+(?:\.[0-9]+){3})(?:_[A-Za-z0-9_-]+)?\.zip'
           candidates=[(x,re.fullmatch(pattern,x)) for x in changed if re.fullmatch(pattern,x)]
           assert len(candidates)==1, 'Sube exactamente un ZIP nuevo por commit'
           filename, match=candidates[0]
           archive=root/filename
+          assert archive.is_file() and not archive.is_symlink(), 'ZIP no encontrado o ruta insegura'
           target=pathlib.Path(os.environ['RUNNER_TEMP'])/'cp-source'
           target.mkdir()
           with zipfile.ZipFile(archive) as z:
