@@ -43,7 +43,8 @@ jobs:
               seen=set()
               for i in entries:
                   p=pathlib.PurePosixPath(i.filename)
-                  assert p.parts and not p.is_absolute() and '..' not in p.parts and '\\' not in i.filename and ':' not in i.filename and not stat.S_ISLNK(i.external_attr>>16), 'Ruta ZIP insegura'
+                  assert p.parts and not p.is_absolute() and '..' not in p.parts and '\\' not in i.filename 
+and ':' not in i.filename and not stat.S_ISLNK(i.external_attr>>16), 'Ruta ZIP insegura'
                   assert str(p).casefold() not in seen, 'Ruta duplicada'
                   seen.add(str(p).casefold())
               assert z.testzip() is None, 'ZIP dañado'
@@ -57,18 +58,21 @@ jobs:
                   if not rel.parts: continue
                   if rel.parts[0] not in ('app','gradle') and str(rel) not in ('build.gradle','settings.gradle','gradle.properties'): continue
                   if any(x in ('.git','.github','.gradle','build','local.properties','keystore.properties') for x in rel.parts): continue
-                  assert rel.suffix.lower() not in ('.jks','.keystore','.p12','.pfx'), 'No incluir llaves privadas en ZIP'
+                  assert rel.suffix.lower() not in ('.jks','.keystore','.p12','.pfx'), 
+'No incluir llaves privadas en ZIP'
                   out=target/rel
                   out.parent.mkdir(parents=True,exist_ok=True)
                   with z.open(i) as src,out.open('wb') as dst: shutil.copyfileobj(src,dst)
           for name in ('app/build.gradle','app/src/main/AndroidManifest.xml','app/google-services.json','build.gradle','settings.gradle','gradle.properties'):
               assert (target/name).is_file(), 'Falta '+name
           gradle=(target/'app/build.gradle').read_text()
-          version=re.search(r"\bversionName\s+['\"]([0-9]+(?:\.[0-9]+){3})['\"]",gradle)
+          
+version=re.search(r"\bversionName\s+['\"]([0-9]+(?:\.[0-9]+){3})['\"]",gradle)
           code=re.search(r'\bversionCode\s+([0-9]+)\b',gradle)
           assert version and code and version.group(1)==match.group(2), 'Version del ZIP distinta de Gradle'
           pathlib.Path(os.environ['RUNNER_TEMP'],'expected.json').write_text(json.dumps({'version':version.group(1),'code':int(code.group(1))}))
-          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('publicar='+str(match.group(1)=='actualizaciones').lower()+'\n')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: 
+f.write('publicar='+str(match.group(1)=='actualizaciones').lower()+'\n')
           PY
       - uses: actions/setup-java@v4
         with:
@@ -81,14 +85,16 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
-      - name: Compilar Cliente GitHub
+      - name: Compilar Cliente 
+GitHub
         working-directory: ${{ runner.temp }}/cp-source
         run: gradle --no-daemon :app:assembleGithubDebug
       - name: Preparar APK para firma
         run: |
           mkdir -p "$RUNNER_TEMP/cp-build"
           cp "$RUNNER_TEMP/cp-source/app/build/outputs/apk/github/debug/Centralphone.apk" "$RUNNER_TEMP/cp-build/Centralphone.apk"
-          cp "$RUNNER_TEMP/expected.json" "$RUNNER_TEMP/cp-build/expected.json"
+          cp "$RUNNER_TEMP/expected.json" 
+"$RUNNER_TEMP/cp-build/expected.json"
       - uses: actions/upload-artifact@v4
         with:
           name: Centralphone-compilado
@@ -102,7 +108,8 @@ jobs:
     steps:
       - uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: 
+temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
         with:
@@ -113,7 +120,8 @@ jobs:
           path: entrada
       - name: Descargar APK oficial anterior
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token 
+}}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -123,7 +131,8 @@ jobs:
       - name: Firmar con la llave oficial
         env:
           KEY_B64: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          STORE_PASS: ${{ 
+secrets.KEYSTORE_PASSWORD }}
           KEY_PASS: ${{ secrets.KEY_PASSWORD }}
           ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
@@ -134,14 +143,16 @@ jobs:
           test -n "$KEY_B64" && test -n "$STORE_PASS" && test -n "$KEY_PASS" && test -n "$ALIAS"
           printf '%s' "$KEY_B64" | tr -d '[:space:]' | base64 --decode > "$key"
           unset KEY_B64
-          tools="$ANDROID_HOME/build-tools/36.0.0"
+          
+tools="$ANDROID_HOME/build-tools/36.0.0"
           mkdir -p dist
           "$tools/zipalign" -P 16 -f 4 entrada/Centralphone.apk "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" sign --ks "$key" --ks-key-alias "$ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out dist/Centralphone.apk "$RUNNER_TEMP/aligned.apk"
       - name: Verificar firma, paquete y versiones
         run: |
           set -euo pipefail
-          tools="$ANDROID_HOME/build-tools/36.0.0"
+          
+tools="$ANDROID_HOME/build-tools/36.0.0"
           for apk in anterior.apk dist/Centralphone.apk; do
             "$tools/apksigner" verify --print-certs "$apk" > "$apk.cert"
             "$tools/aapt" dump badging "$apk" > "$apk.badging"
@@ -150,25 +161,29 @@ jobs:
           import pathlib, re, json, hashlib
           def info(path):
               cert=re.findall(r'^Signer #\d+ certificate SHA-256 digest:\s*([a-fA-F0-9]{64})\s*$',pathlib.Path(path+'.cert').read_text(),re.M)
-              assert [c.lower() for c in cert]==['75f5e73339a27a87a41903f1c46608edc833c1c32d4d9594e4bb247e61b052e2'], 'Certificado distinto de la llave oficial'
+              assert [c.lower() for c in 
+cert]==['75f5e73339a27a87a41903f1c46608edc833c1c32d4d9594e4bb247e61b052e2'], 'Certificado distinto de la llave oficial'
               m=re.search(r"^package: name='mx\.centralphone\.app' versionCode='([0-9]+)' versionName='([0-9]+(?:\.[0-9]+){3})'",pathlib.Path(path+'.badging').read_text(),re.M)
               assert m, 'Paquete o version incorrectos'
               return int(m.group(1)),m.group(2)
-          oldcode,oldversion=info('anterior.apk'); code,version=info('dist/Centralphone.apk')
+          oldcode,oldversion=info('anterior.apk'); 
+code,version=info('dist/Centralphone.apk')
           expected=json.loads(pathlib.Path('entrada/expected.json').read_text())
           old=json.loads(pathlib.Path('anterior.json').read_text())
           assert old['tag_name']=='v'+oldversion, 'Tag anterior no coincide con APK'
           assert (code,version)==(expected['code'],expected['version']), 'Version compilada incorrecta'
           assert code>oldcode and tuple(map(int,version.split('.')))>tuple(map(int,oldversion.split('.'))), 'Version no superior a la publicada'
-          apk=pathlib.Path('dist/Centralphone.apk')
+          
+apk=pathlib.Path('dist/Centralphone.apk')
           pathlib.Path('dist/verificacion.json').write_text(json.dumps({'version':version,'code':code,'previous_id':old['id'],'sha256':hashlib.sha256(apk.read_bytes()).hexdigest(),'size':apk.stat().st_size},indent=2))
           print('APK verificado:',version,'versionCode',code)
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: Centralphone-verificado
+          name: Centralphone
           path: dist/
-          if-no-files-found: error
+          if-no-files-found: 
+error
           retention-days: 7
   publicar:
     needs: [compilar, firmar]
@@ -179,10 +194,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Centralphone-verificado
+          name: Centralphone
           path: dist
       - name: Publicar release verificada
-        env:
+        
+env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -192,9 +208,28 @@ jobs:
           def gh(*args,data=None):
               return subprocess.check_output(['gh',*args],input=data,text=True)
           repo=os.environ['GH_REPO']; endpoint=f'repos/{repo}/releases'
-          meta=json.loads(pathlib.Path('dist/verificacion.json').read_text()); apk=pathlib.Path('dist/Centralphone.apk')
+          meta=json.loads(pathlib.Path('dist/verificacion.json').read_text()); 
+apk=pathlib.Path('dist/Centralphone.apk')
           tag='v'+meta['version']; sha=hashlib.sha256(apk.read_bytes()).hexdigest()
           assert sha==meta['sha256'] and apk.stat().st_size==meta['size'], 'Artefacto alterado'
+          latest=json.loads(gh('api',endpoint+'/latest'))
+          assert latest['id']==meta['previous_id'], 'La version oficial cambio durante la compilacion'
+          gh('release','create',tag,str(apk),'--repo',repo,'--target',os.environ['GITHUB_SHA'],'--
+title',tag,'--notes',f'Centralphone {meta["version"]}. APK verificado. SHA-256: {sha}','--draft')
+          releases=json.loads(gh('api',endpoint+'?per_page=100'))
+          release=next(r for r in releases if r['tag_name']==tag and r['draft'])
+          asset=next(a for a in release['assets'] if a['name']==apk.name)
+          assert asset['state']=='uploaded' and asset['size']==meta['size'] and asset.get('digest')=='sha256:'+sha, 'Asset no verificado; release queda borrador'
+          
+published=json.loads(gh('api','--method','PATCH',endpoint+'/'+str(release['id']),'--input','-',data=json.dumps({'draft':False,'prerelease':False,'make_latest':'true'})))
+          assert not published['draft'] and not published['prerelease'], 'Publicacion no confirmada'
+          latest=json.loads(gh('api',endpoint+'/latest'))
+          assert latest['id']==published['id'], 'La release no es Latest'
+          asset=next(a for a in latest['assets'] if a['name']==apk.name)
+          assert 
+asset['browser_download_url'].lower()==f'https://github.com/{repo}/releases/download/{tag}/Centralphone.apk'.lower(), 'URL incorrecta'
+          print('Publicacion correcta:',tag)
+          PY apk.stat().st_size==meta['size'], 'Artefacto alterado'
           latest=json.loads(gh('api',endpoint+'/latest'))
           assert latest['id']==meta['previous_id'], 'La version oficial cambio durante la compilacion'
           gh('release','create',tag,str(apk),'--repo',repo,'--target',os.environ['GITHUB_SHA'],'--title',tag,'--notes',f'Centralphone {meta["version"]}. APK verificado. SHA-256: {sha}','--draft')
